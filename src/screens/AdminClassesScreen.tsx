@@ -431,6 +431,7 @@ export default function AdminClassesScreen({ navigation }: Props) {
                       time={cls.class_time.slice(0, 5)}
                       name={cls.name}
                       booked={cls.bookings?.length || 0}
+                      planned={cls.planned}
                       capacity={cls.max_spots}
                       index={idx}
                       onPress={() => navigation.navigate('AdminClassDetail', { classId: cls.id })}

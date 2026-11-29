@@ -10,6 +10,8 @@ interface ClassCardRowProps {
   name: string;
   booked: number;
   capacity: number;
+  /** Socios de plantilla previstos, aún sin reserva: suman a la ocupación */
+  planned?: number;
   onPress: () => void;
   index?: number;
 }
@@ -20,8 +22,9 @@ function barColor(pct: number): string {
   return Colors.success;
 }
 
-export function ClassCardRow({ time, name, booked, capacity, onPress, index = 0 }: ClassCardRowProps) {
-  const percentage = Math.round((booked / capacity) * 100);
+export function ClassCardRow({ time, name, booked, capacity, planned = 0, onPress, index = 0 }: ClassCardRowProps) {
+  const total = booked + planned;
+  const percentage = Math.min(100, Math.round((total / capacity) * 100));
 
   return (
     <Animated.View
@@ -47,7 +50,7 @@ export function ClassCardRow({ time, name, booked, capacity, onPress, index = 0 
             </Text>
           </View>
           <Text style={{ fontSize: moderateScale(13), fontWeight: '700', color: barColor(percentage) }}>
-            {booked}/{capacity}
+            {total}/{capacity}
           </Text>
         </View>
         <View style={{
@@ -61,6 +64,11 @@ export function ClassCardRow({ time, name, booked, capacity, onPress, index = 0 
             borderRadius: scale(2),
           }} />
         </View>
+        {planned > 0 && (
+          <Text style={{ marginTop: scale(6), fontSize: moderateScale(12), color: Colors.textMuted }}>
+            {planned} por plantilla
+          </Text>
+        )}
       </SpringPressable>
     </Animated.View>
   );

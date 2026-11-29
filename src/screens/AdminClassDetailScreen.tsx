@@ -30,6 +30,7 @@ import { CancellationList } from '../components/classes/CancellationList';
 import { getCached, setCached } from '../utils/screenCache';
 import { getCurrentUser } from '../utils/auth';
 import { Attendance, classHasStarted, nextAttendance, setAttendance } from '../utils/attendance';
+import { loadTemplateProjection, TEMPLATE_NIGHTLY_HORIZON_DAYS } from '../utils/templateProjection';
 
 import { rowEntering } from '../utils/listAnimation';
 
@@ -64,7 +65,10 @@ interface Booking {
   } | null;
 }
 
+type PlannedMember = { user_id: string; profiles: Booking['profiles'] };
+
 interface DetailCache {
+  planned?: PlannedMember[];
   classData: ClassDetail;
   bookings: Booking[];
   waitlist: Booking[];
@@ -89,6 +93,8 @@ export default function AdminClassDetailScreen({ navigation, route }: Props) {
   const [cancellations, setCancellations] = useState<ClassCancellation[]>(cachedDetail?.cancellations ?? []);
   // Orden fijo de la espera de este horario (ids en orden)
   const [slotOrder, setSlotOrder] = useState<string[]>(cachedDetail?.slotOrder ?? []);
+  // Socios de plantilla que irán pero aún no tienen reserva (clase a más de 14 días)
+  const [planned, setPlanned] = useState<PlannedMember[]>(cachedDetail?.planned ?? []);
   const [loading, setLoading] = useState(!cachedDetail);
   const hasDataRef = useRef(!!cachedDetail);
   const [scheduleModalVisible, setScheduleModalVisible] = useState(false);
@@ -169,7 +175,7 @@ export default function AdminClassDetailScreen({ navigation, route }: Props) {
         ...bookingsData.map((b: any) => b.user_id),
         ...waitlistData.map((w: any) => w.user_id),
       ].filter(Boolean);
-      const [profilesRes, bajas, slotRes] = await Promise.all([
+      const [profilesRes, bajas, slotRes, projection] = await Promise.all([
         userIds.length > 0
           ? supabase.from('profiles').select('id, username, full_name, email, avatar_url').in('id', userIds)
           : Promise.resolve({ data: [] as any[] }),
@@ -177,10 +183,20 @@ export default function AdminClassDetailScreen({ navigation, route }: Props) {
         supabase.from('waitlist_slot_order').select('user_id')
           .eq('day_of_week', dayOfWeekOf(classInfo.class_date)).eq('class_time', classInfo.class_time)
           .eq('class_type', classInfo.class_type).order('position'),
+        loadTemplateProjection([classInfo]).catch(() => ({} as Record<string, string[]>)),
       ]);
       const classSlotOrder = (slotRes.data || []).map((r: any) => r.user_id as string);
       const profilesMap: Record<string, { username: string | null; full_name: string | null; email: string; avatar_url: string | null }> = {};
       (profilesRes.data || []).forEach((p: any) => { profilesMap[p.id] = p; });
+      const plannedIds = projection[classInfo.id] || [];
+      if (plannedIds.length > 0) {
+        const { data: plannedProfiles } = await supabase.from('profiles')
+          .select('id, username, full_name, email, avatar_url').in('id', plannedIds);
+        (plannedProfiles || []).forEach((p: any) => { profilesMap[p.id] = p; });
+      }
+      const formattedPlanned: PlannedMember[] = plannedIds
+        .map((id) => ({ user_id: id, profiles: profilesMap[id] || null }))
+        .sort((a, b) => (a.profiles ? getDisplayName(a.profiles) : '').localeCompare(b.profiles ? getDisplayName(b.profiles) : ''));
 
       const formattedBookings = bookingsData.map((booking: any) => ({
         id: booking.id,
@@ -203,6 +219,7 @@ export default function AdminClassDetailScreen({ navigation, route }: Props) {
       setWaitlist(formattedWaitlist);
       setCancellations(classCancellations);
       setSlotOrder(classSlotOrder);
+      setPlanned(formattedPlanned);
       hasDataRef.current = true;
       setCached<DetailCache>(cacheKey, {
         classData: classInfo,
@@ -210,6 +227,7 @@ export default function AdminClassDetailScreen({ navigation, route }: Props) {
         waitlist: formattedWaitlist,
         cancellations: classCancellations,
         slotOrder: classSlotOrder,
+        planned: formattedPlanned,
       });
     } catch (error: any) {
       console.error('Error loading class data:', error);
@@ -545,7 +563,8 @@ export default function AdminClassDetailScreen({ navigation, route }: Props) {
   }
 
   const date = new Date(classData.class_date + 'T00:00:00');
-  const occupancyPercentage = Math.round((bookings.length / classData.max_spots) * 100);
+  const expected = bookings.length + planned.length;
+  const occupancyPercentage = Math.min(100, Math.round((expected / classData.max_spots) * 100));
   // Desde que empieza la clase se puede marcar quién vino
   const started = classHasStarted(classData.class_date, classData.class_time);
 
@@ -629,7 +648,7 @@ export default function AdminClassDetailScreen({ navigation, route }: Props) {
                 Capacidad
               </Text>
               <Text style={{ fontSize: moderateScale(15), color: Colors.textPrimary, fontWeight: '600', textAlign: 'right', flex: 1, marginLeft: scale(12) }}>
-                {bookings.length} / {classData.max_spots} plazas
+                {expected} / {classData.max_spots} plazas
               </Text>
             </View>
 
@@ -663,7 +682,7 @@ export default function AdminClassDetailScreen({ navigation, route }: Props) {
             )}
 
             {bookings.length === 0 ? (
-              <View style={{ padding: scale(40), alignItems: 'center' }}>
+              <View style={{ padding: planned.length > 0 ? scale(12) : scale(40), alignItems: 'center' }}>
                 <Text style={{ fontSize: moderateScale(14), color: Colors.textMuted, textAlign: 'center' }}>
                   No hay reservas para esta clase
                 </Text>
@@ -708,6 +727,43 @@ export default function AdminClassDetailScreen({ navigation, route }: Props) {
               ))
             )}
           </Animated.View>
+
+          {/* Previstos por plantilla: aún sin reserva, se reservan solos */}
+          {planned.length > 0 && (
+            <Animated.View
+              entering={FadeInDown.duration(350).delay(85).springify()}
+              style={{ marginHorizontal: scale(20), marginBottom: scale(20) }}
+            >
+              <Text style={{ fontSize: moderateScale(16), fontWeight: '700', color: Colors.textPrimary, marginBottom: scale(4) }}>
+                Por plantilla ({planned.length})
+              </Text>
+              <Text style={{ fontSize: moderateScale(12), color: Colors.textMuted, marginBottom: scale(12) }}>
+                Se reservan solos {TEMPLATE_NIGHTLY_HORIZON_DAYS} días antes.
+              </Text>
+              {planned.map((p, index) => (
+                <Animated.View
+                  key={p.user_id}
+                  entering={rowEntering(index, 180, 50)}
+                  style={{
+                    flexDirection: 'row', alignItems: 'center', padding: scale(12),
+                    backgroundColor: Colors.card,
+                    borderRadius: Radius.md,
+                    borderWidth: 1, borderColor: Colors.cardBorder, borderStyle: 'dashed',
+                    marginBottom: scale(8), opacity: 0.75,
+                  }}
+                >
+                  <Avatar
+                    uri={p.profiles?.avatar_url || null}
+                    size={scale(32)}
+                    name={p.profiles ? getDisplayName(p.profiles) : null}
+                  />
+                  <Text style={{ flex: 1, marginLeft: scale(10), fontSize: moderateScale(15), fontWeight: '600', color: Colors.textPrimary }} numberOfLines={1}>
+                    {p.profiles ? getDisplayName(p.profiles) : 'Sin nombre'}
+                  </Text>
+                </Animated.View>
+              ))}
+            </Animated.View>
+          )}
 
           {/* Orden fijo de la espera de este horario, para todas las semanas */}
           {new Date(`${classData.class_date}T${classData.class_time}`) > new Date() && (

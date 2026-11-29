@@ -20,6 +20,16 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    id: '2026-12-enlaces',
+    date: '2026-11-29',
+    member: [
+      'Los enlaces de los avisos ya se pueden abrir',
+    ],
+    admin: [
+      'Clases lejanas: ves quién irá por plantilla',
+    ],
+  },
+  {
     id: '2026-11-rapida',
     date: '2026-11-22',
     member: [
