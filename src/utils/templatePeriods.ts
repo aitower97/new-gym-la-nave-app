@@ -104,8 +104,10 @@ export function formatDmy(iso: string): string {
   return `${d}/${m}/${y}`;
 }
 
-type DatedRow = { valid_from: string | null; valid_until: string | null; class_type?: string };
+type DatedRow = { valid_from: string | null; valid_until: string | null; class_type?: string; waitlist_only?: boolean };
 const isMarker = (r: DatedRow) => r.class_type === '';
+/** Fila que reserva de verdad (ni marcador ni solo espera) */
+const isBooking = (r: DatedRow) => !isMarker(r) && !r.waitlist_only;
 
 /** Reservas fijas por semana de la plantilla que manda ese día (0 si ninguna). */
 export function effectiveSlotCount(rows: DatedRow[], dateStr: string): number {
@@ -114,12 +116,12 @@ export function effectiveSlotCount(rows: DatedRow[], dateStr: string): number {
   const eff = effectivePeriod(Array.from(periods.values()), dateStr);
   if (!eff) return 0;
   const key = periodKey(eff);
-  return rows.filter(r => !isMarker(r) && periodKey({ from: r.valid_from, until: r.valid_until }) === key).length;
+  return rows.filter(r => isBooking(r) && periodKey({ from: r.valid_from, until: r.valid_until }) === key).length;
 }
 
 /** La plantilla más cargada (reservas fijas por semana), para comprobar el cupo del plan. */
 export function maxPeriodSlotCount(rows: DatedRow[]): number {
   const counts = new Map<string, number>();
-  rows.filter(r => !isMarker(r)).forEach(r => { const k = periodKey({ from: r.valid_from, until: r.valid_until }); counts.set(k, (counts.get(k) || 0) + 1); });
+  rows.filter(isBooking).forEach(r => { const k = periodKey({ from: r.valid_from, until: r.valid_until }); counts.set(k, (counts.get(k) || 0) + 1); });
   return Math.max(0, ...Array.from(counts.values()));
 }

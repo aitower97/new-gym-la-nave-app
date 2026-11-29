@@ -7,6 +7,7 @@
 export interface GridClass {
   class_date: string; // 'YYYY-MM-DD'
   class_time: string; // 'HH:MM' o 'HH:MM:SS'
+  class_type?: string;
 }
 
 export interface GridTemplate {
@@ -69,4 +70,20 @@ export function buildTemplateGrid(classes: GridClass[], templates: GridTemplate[
     days: WEEK_ORDER.filter(d => days.has(d)),
     withClasses,
   };
+}
+
+/** Tipo de clase que suele haber en cada hueco `${day}-${time}` (el más repetido). */
+export function classTypeBySlot(classes: GridClass[]): Record<string, string> {
+  const counts = new Map<string, Map<string, number>>();
+  for (const c of classes) {
+    if (!c.class_type) continue;
+    const key = `${dayOfWeek(c.class_date)}-${normalizeTime(c.class_time)}`;
+    const m = counts.get(key) || counts.set(key, new Map()).get(key)!;
+    m.set(c.class_type, (m.get(c.class_type) || 0) + 1);
+  }
+  const out: Record<string, string> = {};
+  counts.forEach((m, key) => {
+    out[key] = [...m.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  });
+  return out;
 }

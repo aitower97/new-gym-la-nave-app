@@ -58,3 +58,16 @@ describe('buildTemplateGrid', () => {
     expect(grid.days).toEqual([1, 2, 3, 4, 5]);
   });
 });
+
+import { classTypeBySlot } from '../utils/templateGrid';
+
+describe('classTypeBySlot', () => {
+  it('da el tipo más repetido de cada hueco (2026-12-07 es lunes)', () => {
+    expect(classTypeBySlot([
+      { class_date: '2026-12-07', class_time: '10:00:00', class_type: 'CROSS TRAINING' },
+      { class_date: '2026-12-14', class_time: '10:00', class_type: 'CROSS TRAINING' },
+      { class_date: '2026-12-21', class_time: '10:00:00', class_type: 'HALTEROFILIA' },
+      { class_date: '2026-12-09', class_time: '10:00:00', class_type: 'HALTEROFILIA' },
+    ])).toEqual({ '1-10:00:00': 'CROSS TRAINING', '3-10:00:00': 'HALTEROFILIA' });
+  });
+});

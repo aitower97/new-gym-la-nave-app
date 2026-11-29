@@ -26,6 +26,8 @@ export interface ProjectionTemplate {
   class_type: string;
   valid_from: string | null;
   valid_until: string | null;
+  /** Solo espera: no reserva, no se prevé */
+  waitlist_only?: boolean;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -50,7 +52,7 @@ export function projectTemplates(
 ): Record<string, string[]> {
   const byUser = new Map<string, ProjectionTemplate[]>();
   for (const t of templates) {
-    if (!t.class_type) continue; // marcador de plantilla sin clases
+    if (!t.class_type || t.waitlist_only) continue; // marcador o solo espera
     (byUser.get(t.user_id) || byUser.set(t.user_id, []).get(t.user_id)!).push(t);
   }
   // Periodos de cada socio, incluidos los marcadores (tapan a "Siempre")
@@ -90,7 +92,7 @@ export async function loadTemplateProjection(classes: ProjectionClass[]): Promis
 
   const [tplRes, bookRes, cancRes] = await Promise.all([
     supabase.from('booking_templates')
-      .select('user_id, day_of_week, class_time, class_type, valid_from, valid_until')
+      .select('user_id, day_of_week, class_time, class_type, valid_from, valid_until, waitlist_only')
       .eq('is_active', true),
     supabase.from('bookings').select('user_id, class_id').in('class_id', ids),
     supabase.from('booking_cancellations').select('user_id, class_id').in('class_id', ids),

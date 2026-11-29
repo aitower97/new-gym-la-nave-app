@@ -15,6 +15,9 @@ interface Template {
   /** Plantillas con fechas: null = sin inicio / sin fin ("Siempre") */
   valid_from: string | null;
   valid_until: string | null;
+  waitlist_priority?: boolean;
+  /** Solo espera con prioridad: nunca reserva; si la clase está llena, a la cola */
+  waitlist_only?: boolean;
 }
 
 /**
@@ -389,7 +392,10 @@ Deno.serve(async (req) => {
       return effectiveCache.get(k);
     };
 
-    for (const template of templates as Template[]) {
+    // Las de solo espera al final: así ven el aforo con las reservas de
+    // plantilla de esta misma pasada ya contadas
+    const ordered = [...(templates as Template[])].sort((a, b) => Number(!!a.waitlist_only) - Number(!!b.waitlist_only));
+    for (const template of ordered) {
       if (blockedUserIds.has(template.user_id)) continue;
       const templatePeriod = periodKeyOf(template);
       for (const classItem of classes as ClassMatch[]) {
@@ -405,6 +411,16 @@ Deno.serve(async (req) => {
           classItem.class_type === template.class_type
         ) {
           const pairKey = `${template.user_id}|${classItem.id}`;
+          // Solo espera: nada de reservar ni de cupo. Si está llena, a la cola
+          // la primera; si no, se vuelve a mirar la noche siguiente.
+          if (template.waitlist_only) {
+            if (!booked.has(pairKey) && !cancelled.has(pairKey)
+              && (occupancy.get(classItem.id) || 0) >= classItem.max_spots) {
+              waitlistToJoin.push({ user_id: template.user_id, class_id: classItem.id, priority: true });
+              booked.add(pairKey);
+            }
+            continue;
+          }
           if (cancelled.has(pairKey) && !booked.has(pairKey)) {
             skippedCancelled++;
             continue;

@@ -35,3 +35,9 @@ describe('projectTemplates', () => {
     expect(projectTemplates([tpl({}), vacaciones], [lunes11, lunes18], new Set(), AFTER)).toEqual({ c2: ['ana'] });
   });
 });
+
+describe('projectTemplates con solo espera', () => {
+  it('una fila de solo espera no se prevé como asistente', () => {
+    expect(projectTemplates([tpl({ waitlist_only: true })], [lunes11], new Set(), AFTER)).toEqual({});
+  });
+});

@@ -27,6 +27,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
     admin: [
       'Clases lejanas: ves quién irá por plantilla',
+      'Estrella en otra hora de su día: espera la primera ahí',
     ],
   },
   {
