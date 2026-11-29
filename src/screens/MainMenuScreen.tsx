@@ -38,10 +38,10 @@ import { supabase } from '../lib/supabase';
 import { Colors, MAX_CONTENT_WIDTH, Radius, moderateScale, scale as s } from '../theme';
 import { RootStackParamList } from '../types/navigation';
 import { useTutorial, useTutorialScrollAction, useTutorialTarget } from '../tutorial/TutorialContext';
-import { getUnreadCount } from '../utils/notifications';
 import { signOutFromGoogle } from '../utils/socialAuth';
 import { useAppContent } from '../utils/appContent';
 import { ClassQuotaStatus, getClassQuotaStatus } from '../utils/planEnforcement';
+import { mondayOfWeek, toLocalDateStr, weeklyStreakFromDates } from '../utils/weeklyStreak';
 import { TodayWorkoutAccess, getTodayWorkoutAccess } from '../utils/workoutAccess';
 import { getCached, setCached } from '../utils/screenCache';
 import { Image as ExpoImage } from 'expo-image';
@@ -227,50 +227,6 @@ function IconButton({ onPress, children, badge }: {
   );
 }
 
-// Fecha local (no toISOString(), que cerca de medianoche en España cae en el
-// día UTC anterior o siguiente y desincroniza los cálculos con calendario real).
-const toLocalDateStr = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-
-/** Lunes (00:00 local) de la semana ISO que contiene la fecha dada. */
-function mondayOfWeek(d: Date): Date {
-  const monday = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  const day = monday.getDay(); // 0 = domingo
-  monday.setDate(monday.getDate() - (day === 0 ? 6 : day - 1));
-  return monday;
-}
-
-/**
- * Racha de semanas ISO consecutivas (contando la actual) en las que el
- * usuario tiene al menos una reserva — pasada o futura dentro de esa semana,
- * igual de "cuenta" que "Esta semana" ya trata las reservas próximas de esta
- * semana como actividad de esta semana. Se corta en la primera semana sin
- * ninguna reserva. Mira como mucho 26 semanas atrás para no traer todo el
- * historial de reservas de socios muy antiguos.
- */
-async function loadWeeklyStreak(uid: string, today: Date): Promise<number> {
-  const from = new Date(today);
-  from.setDate(from.getDate() - 26 * 7);
-
-  const { data } = await supabase
-    .from('bookings')
-    .select('classes!inner(class_date)')
-    .eq('user_id', uid)
-    .gte('classes.class_date', toLocalDateStr(from));
-
-  const weeksWithBooking = new Set(
-    (data || []).map((b: any) => toLocalDateStr(mondayOfWeek(new Date(b.classes.class_date + 'T00:00:00'))))
-  );
-  if (weeksWithBooking.size === 0) return 0;
-
-  let streak = 0;
-  const cursor = mondayOfWeek(today);
-  while (weeksWithBooking.has(toLocalDateStr(cursor))) {
-    streak++;
-    cursor.setDate(cursor.getDate() - 7);
-  }
-  return streak;
-}
 
 // ─── MAIN ─────────────────────────────────────────────────────────────
 // Imágenes originales de las tarjetas; el admin puede sustituirlas desde
@@ -358,7 +314,7 @@ export default function MainMenuScreen({ navigation, route }: Props) {
       const uid = session.user.id;
 
       const todayStr = toLocalDateStr(new Date());
-      // Semana lunes-domingo, igual que loadWeeklyStreak (mondayOfWeek) — antes
+      // Semana lunes-domingo, igual que weeklyStreakFromDates (mondayOfWeek) — antes
       // arrancaba en "hoy" en vez del lunes, así que una clase ya hecha el
       // lunes/martes dejaba de contar en "Esta semana" el resto de la semana
       // aunque la racha sí la seguía contando (desincronizaba los dos números).
@@ -383,24 +339,26 @@ export default function MainMenuScreen({ navigation, route }: Props) {
           setQuotaStatus((prev) => prev ?? null);
         });
 
-      const [profileRes, totalRes, weekRes, unread, access, todayLogsRes] = await Promise.all([
-        supabase.from('profiles').select('avatar_url, username, full_name, has_seen_tutorial, created_at').eq('id', uid).single(),
-        supabase.from('bookings').select('*', { count: 'exact', head: true }).eq('user_id', uid),
-        supabase.from('bookings')
-          .select('*, classes!inner(*)', { count: 'exact', head: true })
-          .eq('user_id', uid)
-          .gte('classes.class_date', startOfWeekStr)
-          .lte('classes.class_date', endOfWeekStr),
-        getUnreadCount(),
+      // Perfil, contadores, avisos sin leer, días para la racha y marcas de
+      // hoy en una sola petición (member_menu); antes eran seis.
+      const streakFrom = new Date();
+      streakFrom.setDate(streakFrom.getDate() - 26 * 7);
+      const [menuRes, access] = await Promise.all([
+        supabase.rpc('member_menu', {
+          p_today: sessionTodayStr, p_week_start: startOfWeekStr, p_week_end: endOfWeekStr,
+          p_streak_from: toLocalDateStr(streakFrom),
+        }),
         getTodayWorkoutAccess(uid, sessionTodayStr),
-        // Marcas de hoy ya aquí, no en una tanda más al final
-        supabase.from('workout_logs').select('exercise_id').eq('user_id', uid).eq('date', sessionTodayStr),
       ]);
+      if (menuRes.error) throw menuRes.error;
+      const menu = (menuRes.data || {}) as {
+        profile?: { avatar_url: string | null; username: string | null; full_name: string | null; has_seen_tutorial: boolean | null; created_at: string | null } | null;
+        total_bookings?: number; week_bookings?: number; unread?: number;
+        booking_dates?: string[]; today_logged?: string[];
+      };
+      const profileRes = { data: menu.profile ?? null };
       setTodayAccess(access);
-
-      loadWeeklyStreak(uid, new Date())
-        .then((streak) => setStats((prev) => ({ ...prev, streak })))
-        .catch((e) => console.error('Error loading streak:', e));
+      setStats((prev) => ({ ...prev, streak: weeklyStreakFromDates(menu.booking_dates || [], new Date()) }));
 
       // No se cargan (ni se guardan en estado) los nombres de los ejercicios
       // hasta que la sesión esté desbloqueada — evita el spoiler del WOD.
@@ -428,8 +386,8 @@ export default function MainMenuScreen({ navigation, route }: Props) {
         if (!unameErr) setProfileDisplayName(metaUsername);
       }
       menuLoadedRef.current = true;
-      setStats((prev) => ({ ...prev, totalBookings: totalRes.count || 0, thisWeek: weekRes.count || 0 }));
-      setUnreadCount(unread);
+      setStats((prev) => ({ ...prev, totalBookings: menu.total_bookings || 0, thisWeek: menu.week_bookings || 0 }));
+      setUnreadCount(menu.unread || 0);
 
       const exerciseRows = workoutRes.data || [];
       const exerciseNames = exerciseRows.map((e: any) => e.name);
@@ -437,8 +395,8 @@ export default function MainMenuScreen({ navigation, route }: Props) {
 
       if (exerciseRows.length > 0) {
         const exerciseIds = new Set(exerciseRows.map((e: any) => e.id));
-        const logged = ((todayLogsRes.data || []) as { exercise_id: string }[]).filter((l) => exerciseIds.has(l.exercise_id));
-        setTodayWorkoutLoggedCount(new Set(logged.map((l) => l.exercise_id)).size);
+        const logged = (menu.today_logged || []).filter((id) => exerciseIds.has(id));
+        setTodayWorkoutLoggedCount(new Set(logged).size);
       } else {
         setTodayWorkoutLoggedCount(0);
       }

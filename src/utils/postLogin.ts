@@ -1,7 +1,7 @@
 import type { User } from '@supabase/supabase-js';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types/navigation';
-import { isUserAdmin } from './auth';
+import { getStartupRole } from './auth';
 import { needsProfileCompletion } from './profileCompletion';
 
 // Solo hace falta navigate/replace; así vale el navigation de cualquier pantalla.
@@ -13,7 +13,8 @@ type Nav = Pick<NativeStackNavigationProp<RootStackParamList>, 'navigate' | 'rep
  * resto → menú. Un solo sitio para que ninguna entrada se salte el alta.
  */
 export async function goHomeAfterLogin(navigation: Nav, user: User, mode: 'navigate' | 'replace' = 'navigate', appleName?: string) {
-  const admin = await isUserAdmin();
+  // Rol recordado en el móvil: se entra sin esperar a la red
+  const admin = (await getStartupRole(user.id).catch(() => null)) === 'admin';
   // Sin desestructurar navigation.replace/navigate: necesitan su `this`.
   const go = <K extends 'CompleteProfile' | 'AdminDashboard' | 'MainMenu'>(name: K, params: RootStackParamList[K]) => {
     if (mode === 'replace') navigation.replace(name as any, params as any);

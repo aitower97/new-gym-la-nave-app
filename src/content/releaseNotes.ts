@@ -23,6 +23,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     id: '2026-12-enlaces',
     date: '2026-11-29',
     member: [
+      'La app abre y carga más rápido',
       'Los enlaces de los avisos ya se pueden abrir',
     ],
     admin: [

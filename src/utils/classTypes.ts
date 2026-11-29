@@ -14,10 +14,25 @@ export const CLASS_TYPE_PALETTE = [
   '#F43F5E', '#EC4899', '#D946EF', '#A855F7', '#8B5CF6', '#6366F1',
 ];
 
+// Casi nunca cambian: se guardan 5 min (antes, una petición en cada pantalla
+// que pinta colores). Crear, borrar o recolorear vacía la caché.
+const TYPES_TTL_MS = 5 * 60 * 1000;
+let typesCache: { at: number; value: Promise<ClassTypeInfo[]> } | null = null;
+
+export function clearClassTypesCache(): void {
+  typesCache = null;
+}
+
 export async function getClassTypes(): Promise<ClassTypeInfo[]> {
-  const { data, error } = await supabase.from('class_types').select('name, color').order('name');
-  if (error) throw error;
-  return data || [];
+  if (typesCache && Date.now() - typesCache.at < TYPES_TTL_MS) return typesCache.value;
+  const value = (async () => {
+    const { data, error } = await supabase.from('class_types').select('name, color').order('name');
+    if (error) throw error;
+    return data || [];
+  })();
+  typesCache = { at: Date.now(), value };
+  value.catch(() => { if (typesCache?.value === value) typesCache = null; });
+  return value;
 }
 
 export function classTypeColorMap(types: ClassTypeInfo[]): Record<string, string> {
@@ -27,14 +42,17 @@ export function classTypeColorMap(types: ClassTypeInfo[]): Record<string, string
 export async function createClassType(name: string, color: string): Promise<void> {
   const { error } = await supabase.from('class_types').insert({ name, color });
   if (error) throw error;
+  clearClassTypesCache();
 }
 
 export async function deleteClassType(name: string): Promise<void> {
   const { error } = await supabase.from('class_types').delete().eq('name', name);
   if (error) throw error;
+  clearClassTypesCache();
 }
 
 export async function setClassTypeColor(name: string, color: string): Promise<void> {
   const { error } = await supabase.from('class_types').update({ color }).eq('name', name);
   if (error) throw error;
+  clearClassTypesCache();
 }

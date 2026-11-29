@@ -1,4 +1,5 @@
 import type { User } from '@supabase/supabase-js';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 import { toDateStr } from './planPayments';
 
@@ -43,6 +44,28 @@ function fetchRole(userId: string): Promise<'user' | 'admin' | null> {
 /** Al cerrar sesión o cambiar de cuenta. */
 export function clearRoleCache(): void {
   roleCache.clear();
+}
+
+const ROLE_KEY = (userId: string) => `role:${userId}`;
+
+/**
+ * Rol para decidir a qué pantalla entrar al abrir la app. Se recuerda en el
+ * móvil: con la sesión guardada se entra sin esperar a la red (antes, ~1 s y
+ * hasta 4 s de logo en cada arranque) y se comprueba por detrás. Si cambiara,
+ * la siguiente apertura ya va bien; y las pantallas de admin lo vuelven a
+ * comprobar (useRequireAdmin). La RLS sigue mandando en lo que se puede hacer.
+ */
+export async function getStartupRole(userId: string): Promise<'user' | 'admin' | null> {
+  const remembered = await AsyncStorage.getItem(ROLE_KEY(userId)).catch(() => null);
+  const fresh = fetchRole(userId).then((role) => {
+    AsyncStorage.setItem(ROLE_KEY(userId), role ?? 'user').catch(() => {});
+    return role;
+  });
+  if (remembered === 'admin' || remembered === 'user') {
+    fresh.catch(() => {});
+    return remembered;
+  }
+  return fresh;
 }
 
 export async function isUserAdmin(): Promise<boolean> {

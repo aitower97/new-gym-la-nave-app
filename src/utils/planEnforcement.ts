@@ -141,14 +141,16 @@ async function getAdjustmentDelta(userId: string, periodStart: Date): Promise<nu
  * bono sin fecha de asignación registrada.
  */
 export async function getClassQuotaStatus(userId: string): Promise<ClassQuotaStatus | null> {
-  const { data: profile } = await supabase.from('profiles').select('plan_id, plan_assigned_at').eq('id', userId).single();
-  if (!profile?.plan_id) return null;
-
-  const { data: plan } = await supabase
-    .from('membership_plans')
-    .select('classes_per_month, is_active, billing_period, validity_days')
-    .eq('id', profile.plan_id)
+  // Perfil y plan en un viaje (antes, uno detrás de otro)
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('plan_id, plan_assigned_at, membership_plans(classes_per_month, is_active, billing_period, validity_days)')
+    .eq('id', userId)
     .single();
+  if (!profile?.plan_id) return null;
+  const planRel = (profile as any).membership_plans;
+  const plan = (Array.isArray(planRel) ? planRel[0] : planRel) as
+    { classes_per_month: number | null; is_active: boolean; billing_period: string; validity_days: number | null } | null;
 
   if (!plan || !plan.is_active || plan.classes_per_month == null) return null;
 
@@ -156,8 +158,11 @@ export async function getClassQuotaStatus(userId: string): Promise<ClassQuotaSta
   const window = resolveQuotaWindow(billingPeriod, plan.classes_per_month, plan.validity_days, profile.plan_assigned_at);
   if (!window) return null;
 
-  const reservas = await countBookingsInPeriod(userId, window.periodStart, window.periodEnd);
-  const ajuste = await getAdjustmentDelta(userId, window.periodStart);
+  // A la vez: no dependen la una de la otra
+  const [reservas, ajuste] = await Promise.all([
+    countBookingsInPeriod(userId, window.periodStart, window.periodEnd),
+    getAdjustmentDelta(userId, window.periodStart),
+  ]);
 
   const used = reservas + ajuste;
   const remaining = window.expired ? 0 : Math.max(0, window.total - used);

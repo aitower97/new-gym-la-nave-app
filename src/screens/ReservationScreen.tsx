@@ -227,12 +227,18 @@ export default function ReservationScreen({ navigation, route }: Props) {
     // Un viaje para todo el día (day_schedule: clases, apuntados con apodo y
     // foto, y quién espera) y mis colas en paralelo. Antes eran tres tandas
     // seguidas, y en Android cada tanda se nota.
-    const [dayRes, misEsperasNuevas] = await Promise.all([
-      supabase.rpc('day_schedule', { p_date: dateStr }),
-      userId && !isAdmin ? getMyWaitlistEntries() : Promise.resolve({} as Record<string, WaitlistEntry>),
-    ]);
+    // Mis colas vienen en la misma respuesta (my_waitlist): una petición por día
+    const dayRes = await supabase.rpc('day_schedule', { p_date: dateStr });
     if (dayRes.error) throw dayRes.error;
-    const day = (dayRes.data || {}) as { classes?: any[]; roster?: any[]; waitlist?: any[] };
+    const day = (dayRes.data || {}) as {
+      classes?: any[]; roster?: any[]; waitlist?: any[];
+      my_waitlist?: { class_id: string; posicion: number; total: number }[];
+    };
+    const misEsperasNuevas: Record<string, WaitlistEntry> = isAdmin || !userId
+      ? {}
+      : day.my_waitlist
+        ? Object.fromEntries(day.my_waitlist.map((f) => [f.class_id, { classId: f.class_id, position: f.posicion ?? 1, total: f.total ?? 1 }]))
+        : await getMyWaitlistEntries();
     const classesData = (day.classes || []) as any[];
     if (classesData.length === 0) return { classes: [], misEsperas: misEsperasNuevas, at: Date.now() };
 
