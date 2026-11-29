@@ -36,6 +36,8 @@ export interface ClassWithBookingsLike {
     unlockAt?: string | null;
     /** Bajas de la clase. Solo se cargan para el admin. */
     cancellations?: ClassCancellation[];
+    /** Solo admin: previstos por plantilla, aún sin reserva (cuentan para la ocupación) */
+    plannedUsers?: { id: string; name: string; avatar: string | null; fullName?: string | null }[];
 }
 
 function getOccupancyColor(booked: number, capacity: number): string {
@@ -121,8 +123,11 @@ function ClassCardImpl({
     const marking = isAdmin && isFinished && !!onAttendance;
     // "Cambiar" solo cuando ya tiene el máximo de clases ese día; si no, se suma
     const dayIsFull = classes.filter(c => c.isBookedByMe).length >= maxClassesPerDay;
-    const occColor = getOccupancyColor(classItem.bookedUsers.length, classItem.max_spots);
-    const free = classItem.max_spots - classItem.bookedUsers.length;
+    const planned = classItem.plannedUsers ?? [];
+    // Ocupación esperada: reservas + previstos por plantilla (solo los ve el admin)
+    const occupied = classItem.bookedUsers.length + planned.length;
+    const occColor = getOccupancyColor(occupied, classItem.max_spots);
+    const free = classItem.max_spots - occupied;
     const unlockDate = classItem.unlockAt ? new Date(classItem.unlockAt) : null;
     const unlockTime = unlockDate ? unlockDate.getTime() : null;
 
@@ -198,7 +203,7 @@ function ClassCardImpl({
                                 <Text style={{ fontSize: 12, color: 'rgba(255,255,255,0.5)', fontWeight: '600' }}>
                                     {enEspera
                                         ? `En espera · ${waitlistPosition}º de ${classItem.waitlistUsers?.length ?? waitlistPosition}`
-                                        : isFull ? 'Completa' : `${free} ${free === 1 ? 'plaza' : 'plazas'}`}
+                                        : isFull || free <= 0 ? 'Completa' : `${free} ${free === 1 ? 'plaza' : 'plazas'}`}
                                 </Text>
                             </View>
                         </View>
@@ -213,11 +218,16 @@ function ClassCardImpl({
                                     +{classItem.bookedUsers.length - 5}
                                 </Text>
                             )}
+                            {planned.length > 0 && (
+                                <Text style={{ fontSize: 12, color: 'rgba(255,255,255,0.45)', fontWeight: '600' }}>
+                                    {planned.length} por plantilla
+                                </Text>
+                            )}
                         </View>
 
                         {/* Barra ocupación */}
                         <View style={{ width: '100%', height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.06)', marginTop: 10, marginBottom: 10, overflow: 'hidden' }}>
-                            <View style={{ height: '100%', borderRadius: 2, backgroundColor: occColor, width: `${(classItem.bookedUsers.length / classItem.max_spots) * 100}%` }} />
+                            <View style={{ height: '100%', borderRadius: 2, backgroundColor: occColor, width: `${Math.min(100, (occupied / classItem.max_spots) * 100)}%` }} />
                         </View>
 
                         {isAdmin && !isExpanded && <CancellationSummary items={classItem.cancellations} />}
@@ -403,12 +413,32 @@ function ClassCardImpl({
                             </View>
                         )}
 
+                        {/* Previstos por plantilla: aún sin reserva, se reservan solos */}
+                        {planned.length > 0 && (
+                            <View style={{ marginBottom: 16, paddingTop: 14, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.08)' }}>
+                                <Text style={{ fontSize: 12, fontWeight: '700', color: 'rgba(255,255,255,0.6)', letterSpacing: 0.3, marginBottom: 10 }}>
+                                    POR PLANTILLA ({planned.length})
+                                </Text>
+                                {planned.map(user => (
+                                    <View key={user.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8, opacity: 0.7 }}>
+                                        <Avatar uri={user.avatar} size={26} name={user.fullName || user.name} />
+                                        <Text style={{ fontSize: 12, color: '#fff', fontWeight: '600', flex: 1 }} numberOfLines={1}>
+                                            {user.fullName || user.name}
+                                        </Text>
+                                    </View>
+                                ))}
+                                <Text style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', marginTop: 2 }}>
+                                    Se reservan solos 14 días antes.
+                                </Text>
+                            </View>
+                        )}
+
                         {isAdmin && <CancellationList items={classItem.cancellations} />}
 
                         <View style={{ flexDirection: 'row', justifyContent: 'space-around', marginBottom: 16 }}>
                             {[
                                 { label: 'Capacidad', value: classItem.max_spots },
-                                { label: 'Ocupación', value: `${Math.round((classItem.bookedUsers.length / classItem.max_spots) * 100)}%` },
+                                { label: 'Ocupación', value: `${Math.round((occupied / classItem.max_spots) * 100)}%` },
                                 { label: 'Plazas libres', value: free },
                             ].map(({ label, value }) => (
                                 <View key={label} style={{ alignItems: 'center' }}>

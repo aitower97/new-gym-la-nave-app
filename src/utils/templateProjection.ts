@@ -32,11 +32,14 @@ export interface ProjectionTemplate {
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
-/** Hoy en España + 14 días, "YYYY-MM-DD": las clases de después se proyectan. */
+/**
+ * Hoy (fecha local del móvil, que está en España) + 14 días, "YYYY-MM-DD":
+ * las clases de después se proyectan. Sin toLocaleString con timeZone: en
+ * Android (Hermes) puede no estar y daba una fecha inválida, sin previstos.
+ */
 export function projectionStartAfter(now = new Date()): string {
-  const madrid = new Date(now.toLocaleString('en-US', { timeZone: 'Europe/Madrid' }));
-  madrid.setDate(madrid.getDate() + TEMPLATE_NIGHTLY_HORIZON_DAYS);
-  return `${madrid.getFullYear()}-${pad(madrid.getMonth() + 1)}-${pad(madrid.getDate())}`;
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + TEMPLATE_NIGHTLY_HORIZON_DAYS);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 /**

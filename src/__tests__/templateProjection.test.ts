@@ -41,3 +41,11 @@ describe('projectTemplates con solo espera', () => {
     expect(projectTemplates([tpl({ waitlist_only: true })], [lunes11], new Set(), AFTER)).toEqual({});
   });
 });
+
+describe('projectionStartAfter', () => {
+  it('hoy + 14 días en formato YYYY-MM-DD', () => {
+    const { projectionStartAfter } = require('../utils/templateProjection');
+    expect(projectionStartAfter(new Date(2026, 10, 29, 10))).toBe('2026-12-13');
+    expect(projectionStartAfter(new Date(2026, 11, 25, 23, 30))).toBe('2027-01-08');
+  });
+});

@@ -393,11 +393,21 @@ export default function AdminUserTemplatesScreen({ route, navigation }: Props) {
       // Se sustituyen todas las plantillas del socio por las de las pestañas
       const { error: delError } = await supabase.from('booking_templates').delete().eq('user_id', userId);
       if (delError) throw delError;
+      // Todas las filas con las mismas columnas: en una inserción de varias,
+      // la que no trae una columna la manda como null (no usa el DEFAULT)
+      const toRow = (r: Template) => ({
+        day_of_week: r.day_of_week, class_time: r.class_time, class_type: r.class_type,
+        valid_from: r.valid_from, valid_until: r.valid_until,
+        waitlist_priority: !!r.waitlist_priority, waitlist_only: !!r.waitlist_only,
+        user_id: userId, created_by: adminId,
+      });
       if (after.length > 0) {
-        const { error: insertError } = await supabase
-          .from('booking_templates')
-          .insert(after.map(r => ({ ...r, user_id: userId, created_by: adminId })));
-        if (insertError) throw insertError;
+        const { error: insertError } = await supabase.from('booking_templates').insert(after.map(toRow));
+        if (insertError) {
+          // Ya se borraron las de antes: se vuelven a poner para no dejar al socio sin plantilla
+          if (before.length > 0) await supabase.from('booking_templates').insert(before.map(toRow));
+          throw insertError;
+        }
       }
 
       // Reservas de las clases de los próximos 60 días
