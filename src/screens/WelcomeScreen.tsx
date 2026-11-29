@@ -239,14 +239,22 @@ export default function WelcomeScreen({ navigation }: Props) {
     }))).current;
 
     // Comprobar sesión activa al arrancar — si existe, saltar el Welcome
+    // Si la sesión no contesta (fallo o almacén del móvil lento), no se queda
+    // el logo para siempre: a los 8 s se enseña la portada, y si la sesión
+    // llega después se entra igual.
     useEffect(() => {
-        supabase.auth.getSession().then(async ({ data: { session } }) => {
-            if (session?.user) {
-                await goHomeAfterLogin(navigation, session.user, 'replace');
-            } else {
-                setChecking(false);
-            }
-        });
+        const fallback = setTimeout(() => setChecking(false), 8000);
+        supabase.auth.getSession()
+            .then(async ({ data: { session } }) => {
+                if (session?.user) {
+                    await goHomeAfterLogin(navigation, session.user, 'replace');
+                } else {
+                    setChecking(false);
+                }
+            })
+            .catch(() => setChecking(false))
+            .finally(() => clearTimeout(fallback));
+        return () => clearTimeout(fallback);
     }, []);
 
     useEffect(() => {

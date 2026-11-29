@@ -28,6 +28,13 @@ appId: es.lanave.app
           commands:
             - tapOn: "Continue"
       - runFlow: cerrar-avisos.yaml
+      # Emulador de CI recién arrancado: a veces Android avisa de que el
+      # lanzador "no responde" y tapa la app. Esperar y seguir.
+      - runFlow:
+          when:
+            visible: "isn't responding|no responde"
+          commands:
+            - tapOn: "Wait|Esperar"
       # El menú de desarrollo abierto tapa la app
       - runFlow:
           when:
