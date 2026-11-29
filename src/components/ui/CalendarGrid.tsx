@@ -17,6 +17,8 @@ interface ClassInfo {
   class_time: string;
   max_spots: number;
   bookings?: Array<{ id: string }>;
+  /** Previstos por plantilla, aún sin reserva: cuentan para el color */
+  planned?: number;
 }
 
 interface CalendarGridProps {
@@ -144,7 +146,7 @@ function DayCell({
           justifyContent: 'center', marginTop: 5, width: '100%', maxWidth: '100%',
         }}>
           {visibleDots.map((cls) => {
-            const booked = cls.bookings?.length || 0;
+            const booked = (cls.bookings?.length || 0) + (cls.planned || 0);
             const pct = (booked / cls.max_spots) * 100;
             const dotColor = pct >= 100 ? Colors.danger : pct >= 80 ? Colors.warning : Colors.success;
             return (

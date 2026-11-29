@@ -1,13 +1,17 @@
 import { supabase } from '../lib/supabase';
 import { toDateStr } from './planPayments';
+import { loadTemplateProjection } from './templateProjection';
 
 export interface ClassWithBookings {
   id: string;
   name: string;
   class_date: string;
   class_time: string;
+  class_type: string;
   max_spots: number;
   bookings: Array<{ id: string }>;
+  /** Socios de plantilla previstos (clases a más de 14 días, aún sin reserva) */
+  planned?: number;
 }
 
 /**
@@ -34,6 +38,7 @@ export async function getClassesByMonth(year: number, month: number): Promise<Cl
         name,
         class_date,
         class_time,
+        class_type,
         max_spots,
         bookings (id)
       `)
@@ -44,7 +49,10 @@ export async function getClassesByMonth(year: number, month: number): Promise<Cl
 
     if (error) throw error;
 
-    return data || [];
+    const classes = (data || []) as ClassWithBookings[];
+    // Previstos por plantilla: si falla, el mes se ve igual, sin ellos
+    const planned = await loadTemplateProjection(classes).catch(() => ({} as Record<string, string[]>));
+    return classes.map((c) => (planned[c.id] ? { ...c, planned: planned[c.id].length } : c));
   } catch (error) {
     console.error('Error getting classes by month:', error);
     return [];

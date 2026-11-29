@@ -151,7 +151,7 @@ export default function AdminUsersScreen({ navigation }: Props) {
         getPaymentBlockGraceDays(),
         // Plantillas activas de todos los socios en una sola consulta (antes
         // una por socio: 54 viajes a la base cada vez que se abría la pantalla).
-        supabase.from('booking_templates').select('user_id, valid_from, valid_until, class_type').eq('is_active', true),
+        supabase.from('booking_templates').select('user_id, valid_from, valid_until, class_type, waitlist_only').eq('is_active', true),
       ]);
 
       if (profilesRes.error) throw profilesRes.error;

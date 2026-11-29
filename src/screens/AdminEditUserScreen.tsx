@@ -118,7 +118,7 @@ export default function AdminEditUserScreen({ navigation, route }: Props) {
     if (!userId) return { mismatched: false, weeklyCount: 0, demand: 0, totalLabel: '' };
     const { data: rows } = await supabase
       .from('booking_templates')
-      .select('valid_from, valid_until, class_type')
+      .select('valid_from, valid_until, class_type, waitlist_only')
       .eq('user_id', userId)
       .eq('is_active', true);
     // Con varias plantillas con fechas, la más cargada es la que puede no caber

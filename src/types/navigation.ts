@@ -89,4 +89,6 @@ export interface ClassWithBookings {
   isBookedByMe?: boolean;
   /** Fecha (ISO) a partir de la cual deja de estar bloqueada por el cutoff de reserva. null = sin bloqueo. */
   unlockAt?: string | null;
+  /** Solo admin: socios de plantilla que irán y aún no tienen reserva (clase a más de 14 días) */
+  plannedUsers?: User[];
 }

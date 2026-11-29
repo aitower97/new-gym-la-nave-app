@@ -89,3 +89,15 @@ describe('recuentos por plantilla', () => {
     expect(maxPeriodSlotCount(rows)).toBe(3);
   });
 });
+
+describe('filas de solo espera', () => {
+  const { effectiveSlotCount, maxPeriodSlotCount } = require('../utils/templatePeriods');
+  const rows = [
+    { valid_from: null, valid_until: null, class_type: 'CROSS TRAINING' },
+    { valid_from: null, valid_until: null, class_type: 'CROSS TRAINING', waitlist_only: true },
+  ];
+  it('no cuentan como clases por semana ni para el cupo', () => {
+    expect(effectiveSlotCount(rows, '2026-12-07')).toBe(1);
+    expect(maxPeriodSlotCount(rows)).toBe(1);
+  });
+});

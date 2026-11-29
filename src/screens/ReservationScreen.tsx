@@ -29,6 +29,7 @@ import { useRefreshOnReturn, useTransitionDone } from '../hooks/useScreenTransit
 import { nextAttendance, setAttendance } from '../utils/attendance';
 import { getPublicName } from '../utils/user';
 import { classTypeColorMap, DEFAULT_CLASS_TYPE_COLOR, getClassTypes } from '../utils/classTypes';
+import { loadTemplateProjection } from '../utils/templateProjection';
 
 import { rowEntering } from '../utils/listAnimation';
 
@@ -39,10 +40,10 @@ type Props = {
 
 const DAY_NAMES = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 
-function generateWeekDays(): Date[] {
+function generateWeekDays(daysAhead = 60): Date[] {
   const days: Date[] = [];
   const today = new Date();
-  for (let i = -30; i <= 60; i++) {
+  for (let i = -30; i <= daysAhead; i++) {
     const date = new Date(today);
     date.setDate(today.getDate() + i);
     days.push(date);
@@ -51,6 +52,8 @@ function generateWeekDays(): Date[] {
 }
 
 const WEEK_DAYS = generateWeekDays();
+/** El admin ve hasta la última clase creada (con tope, por si alguien crea clases a años vista) */
+const ADMIN_MAX_DAYS_AHEAD = 400;
 
 // ─── MAIN SCREEN ─────────────────────────────────────────────────────
 export default function ReservationScreen({ navigation, route }: Props) {
@@ -74,6 +77,8 @@ export default function ReservationScreen({ navigation, route }: Props) {
   // Colas en las que está el socio, por clase (puede estar en varias)
   const [misEsperas, setMisEsperas] = useState<Record<string, WaitlistEntry>>({});
   const [maxPerDay, setMaxPerDay] = useState(DEFAULT_MAX_CLASSES_PER_DAY);
+  // Días del selector: el socio, de −30 a +60; el admin, hasta la última clase
+  const [days, setDays] = useState<Date[]>(WEEK_DAYS);
   // Usuario, rol y antelación resueltos: hasta entonces no se carga nada, para
   // no pedir las clases tres veces seguidas al abrir la pantalla.
   const [ready, setReady] = useState(false);
@@ -91,7 +96,7 @@ export default function ReservationScreen({ navigation, route }: Props) {
 
   const todayIndex = (() => {
     const today = new Date().toDateString();
-    return WEEK_DAYS.findIndex(d => d.toDateString() === today);
+    return days.findIndex(d => d.toDateString() === today);
   })();
 
   const performScroll = (dayIndex: number, animated: boolean) => {
@@ -118,6 +123,15 @@ export default function ReservationScreen({ navigation, route }: Props) {
       setMaxPerDay(maxDia);
       setReady(!!user);
       getClassTypes().then((data) => { if (isMounted) setTypeColors(classTypeColorMap(data)); }).catch(() => {});
+      if (admin) {
+        // El admin ve todo el año: tantos días como clases haya creadas
+        supabase.from('classes').select('class_date').order('class_date', { ascending: false }).limit(1).maybeSingle()
+          .then(({ data }) => {
+            if (!isMounted || !data?.class_date) return;
+            const ahead = Math.ceil((new Date(`${data.class_date}T12:00:00`).getTime() - Date.now()) / 86_400_000);
+            if (ahead > 60) setDays(generateWeekDays(Math.min(ahead, ADMIN_MAX_DAYS_AHEAD)));
+          }, () => {});
+      }
       InteractionManager.runAfterInteractions(() => {
         if (!isMounted) return;
         setTimeout(() => { if (isMounted) performScroll(todayIndex, false); }, 100);
@@ -213,12 +227,18 @@ export default function ReservationScreen({ navigation, route }: Props) {
     // Un viaje para todo el día (day_schedule: clases, apuntados con apodo y
     // foto, y quién espera) y mis colas en paralelo. Antes eran tres tandas
     // seguidas, y en Android cada tanda se nota.
-    const [dayRes, misEsperasNuevas] = await Promise.all([
-      supabase.rpc('day_schedule', { p_date: dateStr }),
-      userId && !isAdmin ? getMyWaitlistEntries() : Promise.resolve({} as Record<string, WaitlistEntry>),
-    ]);
+    // Mis colas vienen en la misma respuesta (my_waitlist): una petición por día
+    const dayRes = await supabase.rpc('day_schedule', { p_date: dateStr });
     if (dayRes.error) throw dayRes.error;
-    const day = (dayRes.data || {}) as { classes?: any[]; roster?: any[]; waitlist?: any[] };
+    const day = (dayRes.data || {}) as {
+      classes?: any[]; roster?: any[]; waitlist?: any[];
+      my_waitlist?: { class_id: string; posicion: number; total: number }[];
+    };
+    const misEsperasNuevas: Record<string, WaitlistEntry> = isAdmin || !userId
+      ? {}
+      : day.my_waitlist
+        ? Object.fromEntries(day.my_waitlist.map((f) => [f.class_id, { classId: f.class_id, position: f.posicion ?? 1, total: f.total ?? 1 }]))
+        : await getMyWaitlistEntries();
     const classesData = (day.classes || []) as any[];
     if (classesData.length === 0) return { classes: [], misEsperas: misEsperasNuevas, at: Date.now() };
 
@@ -234,23 +254,42 @@ export default function ReservationScreen({ navigation, route }: Props) {
     // Asistencia marcada, por clase y socio (solo admin)
     const attendedBy: Record<string, boolean | null> = {};
     let bajas: Awaited<ReturnType<typeof loadCancellations>> = {};
+    // Solo admin: reservas de bookings, nombre/foto de cada uno y previstos por plantilla
+    let adminBookings: { class_id: string; user_id: string }[] | null = null;
+    let plannedByClass: Record<string, string[]> = {};
+    const publicById: Record<string, { name: string; avatar: string | null }> = {};
     if (isAdmin) {
       // Apuntados y gente en cola: el admin ve el nombre completo de todos
       const userIds = Array.from(new Set([
         ...rosterData.map((r: any) => r.user_id),
         ...((esperasRes.data || []) as any[]).map((e: any) => e.user_id),
       ]));
+      // Las reservas, de bookings: class_roster solo llega a 60 días y el
+      // admin ve todo el año
+      const [bookingsRes, projection] = await Promise.all([
+        supabase.from('bookings').select('class_id, user_id, attended, created_at').in('class_id', classIds).order('created_at'),
+        loadTemplateProjection(classesData).catch(() => ({} as Record<string, string[]>)),
+      ]);
+      adminBookings = (bookingsRes.data || []) as any[];
+      plannedByClass = projection;
       const bookedByClass: Record<string, string[]> = {};
-      rosterData.forEach((r: any) => { (bookedByClass[r.class_id] ||= []).push(r.user_id); });
-      const [fullRes, bajasRes, attendanceRes] = await Promise.all([
-        userIds.length > 0
-          ? supabase.from('profiles').select('id, full_name, email').in('id', userIds)
+      adminBookings.forEach((b: any) => { (bookedByClass[b.class_id] ||= []).push(b.user_id); });
+      const allIds = Array.from(new Set([
+        ...userIds,
+        ...adminBookings.map((b: any) => b.user_id),
+        ...Object.values(projection).flat(),
+      ]));
+      const [fullRes, bajasRes] = await Promise.all([
+        allIds.length > 0
+          ? supabase.from('profiles').select('id, username, full_name, email, avatar_url').in('id', allIds)
           : Promise.resolve({ data: [] as any[] }),
         loadCancellations(classesData, bookedByClass),
-        supabase.from('bookings').select('class_id, user_id, attended').in('class_id', classIds),
       ]);
-      (fullRes.data || []).forEach((p: any) => { fullById[p.id] = { full_name: p.full_name, email: p.email }; });
-      (attendanceRes.data || []).forEach((b: any) => { attendedBy[`${b.class_id}:${b.user_id}`] = b.attended ?? null; });
+      (fullRes.data || []).forEach((p: any) => {
+        fullById[p.id] = { full_name: p.full_name, email: p.email };
+        publicById[p.id] = { name: getPublicName(p), avatar: p.avatar_url ?? null };
+      });
+      adminBookings.forEach((b: any) => { attendedBy[`${b.class_id}:${b.user_id}`] = b.attended ?? null; });
       bajas = bajasRes;
     }
 
@@ -268,11 +307,16 @@ export default function ReservationScreen({ navigation, route }: Props) {
 
     const now = new Date();
     const classesWithBookings: ClassWithBookings[] = classesData.map((cls: any) => {
-      const classBookings = rosterData.filter((r: any) => r.class_id === cls.id);
+      // Admin: de bookings (todo el año); socio: de class_roster (apodo y foto)
+      const classBookings = adminBookings
+        ? adminBookings.filter((b) => b.class_id === cls.id)
+            .map((b) => ({ user_id: b.user_id, ...publicById[b.user_id] }))
+        : rosterData.filter((r: any) => r.class_id === cls.id)
+            .map((r: any) => ({ user_id: r.user_id, name: getPublicName(r), avatar: r.avatar_url || null }));
       const bookedUsers: User[] = classBookings.map((r: any) => ({
         id: r.user_id,
-        name: getPublicName(r),
-        avatar: r.avatar_url || null,
+        name: r.name ?? 'Usuario',
+        avatar: r.avatar || null,
         fullName: fullById[r.user_id]?.full_name || null,
         email: fullById[r.user_id]?.email || null,
         ...(isAdmin ? { attended: attendedBy[`${cls.id}:${r.user_id}`] ?? null } : null),
@@ -291,7 +335,13 @@ export default function ReservationScreen({ navigation, route }: Props) {
       return {
         ...cls, bookedUsers, status, isBookedByMe, unlockAt,
         waitlistUsers: porClase[cls.id] || [],
-        ...(isAdmin ? { cancellations: bajas[cls.id] || [] } : null),
+        ...(isAdmin ? {
+          cancellations: bajas[cls.id] || [],
+          plannedUsers: (plannedByClass[cls.id] || []).map((id) => ({
+            id, name: publicById[id]?.name ?? 'Usuario', avatar: publicById[id]?.avatar ?? null,
+            fullName: fullById[id]?.full_name || null,
+          })),
+        } : null),
       } as ClassWithBookings;
     });
 
@@ -574,7 +624,7 @@ Si no puedes venir, cancélala antes y la recuperas.`
         <View ref={daySelectorRef} collapsable={false}>
           <DaySelector
             ref={daysScrollRef}
-            days={WEEK_DAYS}
+            days={days}
             selectedDate={selectedDate}
             onSelect={handleDayPress}
             dayWidth={dayWidth}

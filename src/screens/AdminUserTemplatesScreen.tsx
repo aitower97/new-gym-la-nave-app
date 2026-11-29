@@ -1,5 +1,5 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, ScrollView, Text, TextInput, View } from 'react-native';
 import Animated, { FadeInDown, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,7 +12,7 @@ import { BillingPeriod, toDateStr } from '../utils/planPayments';
 import { estimateTemplateFit } from '../utils/planEnforcement';
 import { createNotification } from '../utils/notifications';
 import { classTypeColorMap, ClassTypeInfo, DEFAULT_CLASS_TYPE_COLOR, getClassTypes } from '../utils/classTypes';
-import { buildTemplateGrid, GridClass, normalizeTime } from '../utils/templateGrid';
+import { buildTemplateGrid, classTypeBySlot, GridClass, normalizeTime } from '../utils/templateGrid';
 import { getCurrentUser } from '../utils/auth';
 import {
   EMPTY_PERIOD_MARKER, effectivePeriod, formatDmy, parseDmy, periodFromKey, periodKey, periodLabel, sortPeriods, TemplatePeriod, upcomingWeeks,
@@ -42,6 +42,8 @@ interface Template {
   valid_until: string | null;
   /** Clase llena → entra en la lista de espera la primera (smart-action) */
   waitlist_priority?: boolean;
+  /** Solo espera con prioridad en esa clase: no reserva ni cuenta para el cupo */
+  waitlist_only?: boolean;
 }
 
 type NewKind = 'week' | 'from' | 'range';
@@ -58,7 +60,16 @@ const templatePeriodOf = (t: Template): TemplatePeriod => ({ from: t.valid_from,
 function slotsOf(templates: Template[], key: string): Record<string, string> {
   const out: Record<string, string> = {};
   templates
-    .filter(t => periodKey(templatePeriodOf(t)) === key && t.class_type !== EMPTY_PERIOD_MARKER.class_type)
+    .filter(t => periodKey(templatePeriodOf(t)) === key && t.class_type !== EMPTY_PERIOD_MARKER.class_type && !t.waitlist_only)
+    .forEach(t => { out[`${t.day_of_week}-${normalizeTime(t.class_time)}`] = t.class_type; });
+  return out;
+}
+
+/** Huecos de solo espera (estrella sin reserva) de una plantilla concreta: hueco → tipo */
+function waitOnlyOf(templates: Template[], key: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  templates
+    .filter(t => periodKey(templatePeriodOf(t)) === key && t.waitlist_only)
     .forEach(t => { out[`${t.day_of_week}-${normalizeTime(t.class_time)}`] = t.class_type; });
   return out;
 }
@@ -67,7 +78,7 @@ function slotsOf(templates: Template[], key: string): Record<string, string> {
 function prioritiesOf(templates: Template[], key: string): Record<string, true> {
   const out: Record<string, true> = {};
   templates
-    .filter(t => periodKey(templatePeriodOf(t)) === key && t.waitlist_priority)
+    .filter(t => periodKey(templatePeriodOf(t)) === key && t.waitlist_priority && !t.waitlist_only)
     .forEach(t => { out[`${t.day_of_week}-${normalizeTime(t.class_time)}`] = true; });
   return out;
 }
@@ -86,7 +97,7 @@ function coversClass(templates: Template[], cls: { class_date: string; class_tim
   const key = periodKey(eff);
   const day = new Date(cls.class_date + 'T00:00:00').getDay();
   return templates.some(t =>
-    periodKey(templatePeriodOf(t)) === key && t.day_of_week === day &&
+    !t.waitlist_only && periodKey(templatePeriodOf(t)) === key && t.day_of_week === day &&
     normalizeTime(t.class_time) === normalizeTime(cls.class_time) && t.class_type === cls.class_type);
 }
 
@@ -101,6 +112,8 @@ interface Tab {
   slots: Record<string, string>;
   /** Huecos con estrella: si la clase está llena, primera en la espera */
   priority: Record<string, true>;
+  /** Estrella en una clase sin reserva (otra hora del mismo día): solo espera, la primera */
+  waitOnly: Record<string, string>;
   dirty: boolean;
 }
 
@@ -138,6 +151,9 @@ export default function AdminUserTemplatesScreen({ route, navigation }: Props) {
   const selectedTab = tabs.find(t => t.id === selectedId) ?? tabs[0];
   const slotTypes = selectedTab?.slots ?? {};
   const slotPriority = selectedTab?.priority ?? {};
+  const slotWaitOnly = selectedTab?.waitOnly ?? {};
+  // Tipo de la clase de cada hueco, para la estrella de solo espera
+  const slotClassType = useMemo(() => classTypeBySlot(upcomingClasses), [upcomingClasses]);
   const anyDirty = tabs.some(t => t.dirty);
 
   useEffect(() => {
@@ -163,7 +179,7 @@ export default function AdminUserTemplatesScreen({ route, navigation }: Props) {
         getClassTypes(),
         supabase
           .from('classes')
-          .select('class_date, class_time')
+          .select('class_date, class_time, class_type')
           .gte('class_date', toDateStr(new Date()))
           .lte('class_date', toDateStr(horizon))
           .limit(5000),
@@ -190,7 +206,7 @@ export default function AdminUserTemplatesScreen({ route, navigation }: Props) {
       // "Siempre" está siempre aunque esté vacía: es la de por defecto
       const saved = periodsOf(rows);
       const all = saved.some(p => periodKey(p) === SIEMPRE_KEY) ? saved : sortPeriods([{ from: null, until: null }, ...saved]);
-      const newTabs: Tab[] = all.map(p => ({ id: periodKey(p), period: p, slots: slotsOf(rows, periodKey(p)), priority: prioritiesOf(rows, periodKey(p)), dirty: false }));
+      const newTabs: Tab[] = all.map(p => ({ id: periodKey(p), period: p, slots: slotsOf(rows, periodKey(p)), priority: prioritiesOf(rows, periodKey(p)), waitOnly: waitOnlyOf(rows, periodKey(p)), dirty: false }));
       setTabs(newTabs);
       // Se abre la que manda hoy (o la que se estaba editando)
       const todayEff = effectivePeriod(saved, toDateStr(new Date()));
@@ -215,13 +231,25 @@ export default function AdminUserTemplatesScreen({ route, navigation }: Props) {
   function toggleSlot(day: number, time: string) {
     const key = `${day}-${time}`;
     if (priorityMode) {
-      // La prioridad es de un hueco que ya tiene clase en la plantilla
-      if (!slotTypes[key]) return;
+      if (slotTypes[key]) {
+        // Hueco ya reservado por la plantilla: prioridad si se llena
+        updateSelected(t => {
+          const next = { ...t.priority };
+          if (next[key]) delete next[key];
+          else next[key] = true;
+          return { ...t, priority: next };
+        });
+        return;
+      }
+      // Hueco sin reserva: solo espera, la primera (p. ej. las 10:00 si
+      // reserva a las 11:00). Hace falta que haya clase en ese hueco.
+      const type = slotClassType[key];
+      if (!type) return;
       updateSelected(t => {
-        const next = { ...t.priority };
-        if (next[key]) delete next[key];
-        else next[key] = true;
-        return { ...t, priority: next };
+        const waitOnly = { ...t.waitOnly };
+        if (waitOnly[key]) delete waitOnly[key];
+        else waitOnly[key] = type;
+        return { ...t, waitOnly };
       });
       return;
     }
@@ -229,10 +257,12 @@ export default function AdminUserTemplatesScreen({ route, navigation }: Props) {
     updateSelected(t => {
       const next = { ...t.slots };
       const priority = { ...t.priority };
+      const waitOnly = { ...t.waitOnly };
+      delete waitOnly[key];
       // Ya pintado con el tipo activo → despintar; si no, pintar con el activo
       if (next[key] === selectedClassType) { delete next[key]; delete priority[key]; }
       else next[key] = selectedClassType;
-      return { ...t, slots: next, priority };
+      return { ...t, slots: next, priority, waitOnly };
     });
   }
 
@@ -277,7 +307,7 @@ export default function AdminUserTemplatesScreen({ route, navigation }: Props) {
     if (panel.mode === 'new') {
       // Empieza como copia de la que se estaba viendo, para retocarla
       const id = `nueva-${Date.now()}`;
-      setTabs(prev => sortTabs([...prev, { id, period, slots: { ...slotTypes }, priority: { ...slotPriority }, dirty: true }]));
+      setTabs(prev => sortTabs([...prev, { id, period, slots: { ...slotTypes }, priority: { ...slotPriority }, waitOnly: { ...slotWaitOnly }, dirty: true }]));
       setSelectedId(id);
       setTimeout(() => tabsRef.current?.scrollToEnd({ animated: true }), 50);
     } else {
@@ -291,9 +321,22 @@ export default function AdminUserTemplatesScreen({ route, navigation }: Props) {
     const rows: Template[] = [];
     for (const t of list) {
       const entries = Object.entries(t.slots);
+      const waitEntries = Object.entries(t.waitOnly);
+      for (const [key, type] of waitEntries) {
+        const dashIdx = key.indexOf('-');
+        rows.push({
+          day_of_week: parseInt(key.substring(0, dashIdx)),
+          class_time: key.substring(dashIdx + 1),
+          class_type: type,
+          valid_from: t.period.from,
+          valid_until: t.period.until,
+          waitlist_priority: true,
+          waitlist_only: true,
+        });
+      }
       if (entries.length === 0) {
         // Con fechas y sin clases (vacaciones): fila marcadora. "Siempre" vacía no se guarda.
-        if (t.period.from || t.period.until) {
+        if ((t.period.from || t.period.until) && waitEntries.length === 0) {
           rows.push({ ...EMPTY_PERIOD_MARKER, valid_from: t.period.from, valid_until: t.period.until });
         }
         continue;
@@ -350,11 +393,21 @@ export default function AdminUserTemplatesScreen({ route, navigation }: Props) {
       // Se sustituyen todas las plantillas del socio por las de las pestañas
       const { error: delError } = await supabase.from('booking_templates').delete().eq('user_id', userId);
       if (delError) throw delError;
+      // Todas las filas con las mismas columnas: en una inserción de varias,
+      // la que no trae una columna la manda como null (no usa el DEFAULT)
+      const toRow = (r: Template) => ({
+        day_of_week: r.day_of_week, class_time: r.class_time, class_type: r.class_type,
+        valid_from: r.valid_from, valid_until: r.valid_until,
+        waitlist_priority: !!r.waitlist_priority, waitlist_only: !!r.waitlist_only,
+        user_id: userId, created_by: adminId,
+      });
       if (after.length > 0) {
-        const { error: insertError } = await supabase
-          .from('booking_templates')
-          .insert(after.map(r => ({ ...r, user_id: userId, created_by: adminId })));
-        if (insertError) throw insertError;
+        const { error: insertError } = await supabase.from('booking_templates').insert(after.map(toRow));
+        if (insertError) {
+          // Ya se borraron las de antes: se vuelven a poner para no dejar al socio sin plantilla
+          if (before.length > 0) await supabase.from('booking_templates').insert(before.map(toRow));
+          throw insertError;
+        }
       }
 
       // Reservas de las clases de los próximos 60 días
@@ -659,6 +712,11 @@ export default function AdminUserTemplatesScreen({ route, navigation }: Props) {
                   <Text style={chipText(priorityMode)}>Prioridad en espera</Text>
                 </View>
               </SpringPressable>
+              {priorityMode && (
+                <Text style={{ fontSize: moderateScale(11), color: Colors.textMuted, marginTop: scale(8) }}>
+                  En su clase o en otra libre: si está llena, entra la primera en la espera.
+                </Text>
+              )}
             </>
           )}
         </Animated.View>
@@ -749,6 +807,7 @@ export default function AdminUserTemplatesScreen({ route, navigation }: Props) {
                     <SlotCell
                       key={key}
                       star={!!slotType && !!slotPriority[key]}
+                      waitOnly={!slotType && !!slotWaitOnly[key]}
                       color={slotType ? (typeColorMap[slotType] ?? DEFAULT_CLASS_TYPE_COLOR) : null}
                       hasClass={grid.withClasses.has(key)}
                       onPress={() => toggleSlot(day.value, time)}
@@ -793,7 +852,7 @@ export default function AdminUserTemplatesScreen({ route, navigation }: Props) {
   );
 }
 
-function SlotCell({ color, hasClass, star, onPress }: { color: string | null; hasClass: boolean; star: boolean; onPress: () => void }) {
+function SlotCell({ color, hasClass, star, waitOnly, onPress }: { color: string | null; hasClass: boolean; star: boolean; waitOnly: boolean; onPress: () => void }) {
   const isSelected = color !== null;
   const s = useSharedValue(isSelected ? 1 : 0);
 
@@ -837,6 +896,8 @@ function SlotCell({ color, hasClass, star, onPress }: { color: string | null; ha
             <StarIcon size={scale(12)} color="#FBBF24" filled strokeWidth={1.5} />
           </View>
         )}
+        {/* Solo espera, la primera: estrella sola, sin reserva */}
+        {waitOnly && <StarIcon size={scale(18)} color="#FBBF24" filled strokeWidth={1.5} />}
       </View>
     </SpringPressable>
   );

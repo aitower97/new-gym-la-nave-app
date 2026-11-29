@@ -3,6 +3,7 @@ import { ComponentType, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   FlatList,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -18,6 +19,7 @@ import { Colors, scale } from '../theme';
 import { RootStackParamList } from '../types/navigation';
 import { useRefreshOnReturn, useTransitionDone } from '../hooks/useScreenTransition';
 import { deleteNotification, markAllNotificationsAsRead, markNotificationAsRead } from '../utils/notifications';
+import { splitLinks } from '../utils/links';
 
 type Props = {
   navigation: NativeStackNavigationProp<RootStackParamList, 'Notifications'>;
@@ -197,7 +199,23 @@ export default function NotificationsScreen({ navigation }: Props) {
             {isUnread && <View style={styles.unreadDot} />}
           </View>
           <Text style={styles.notificationMessage}>
-            {notification.message}
+            {splitLinks(notification.message).map((part, i) =>
+              part.url ? (
+                <Text
+                  key={i}
+                  style={styles.notificationLink}
+                  suppressHighlighting
+                  onPress={() => {
+                    if (isUnread) handleMarkAsRead(notification.id);
+                    Linking.openURL(part.url!).catch(() => {});
+                  }}
+                >
+                  {part.text}
+                </Text>
+              ) : (
+                part.text
+              )
+            )}
           </Text>
           <Text style={styles.notificationTime}>{timeAgo}</Text>
         </View>
@@ -429,6 +447,10 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.7)',
     marginBottom: 6,
     lineHeight: 20,
+  },
+  notificationLink: {
+    color: Colors.blue400,
+    textDecorationLine: 'underline',
   },
   notificationTime: {
     fontSize: 12,

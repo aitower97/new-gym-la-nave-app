@@ -9,6 +9,7 @@ import { interpolateTemplate } from '../../utils/interpolateTemplate';
 import { filterInactive } from '../../utils/notificationRules';
 import { categoryLabel } from '../../utils/planCategories';
 import { getDisplayName } from '../../utils/user';
+import { splitLinks } from '../../utils/links';
 import { FieldLabel, MessageEditor, NotificationPreview, NotificationTemplate, iconFor, inputStyle, useAndroidKeyboardHeight, useKeyboardVisible } from './shared';
 import { getCurrentUser } from '../../utils/auth';
 
@@ -58,7 +59,15 @@ const NO_PLAN = '__sin_plan__';
 const MANUAL_LIST_LIMIT = 50;
 
 function escapeHtml(text: string) {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/** Texto del mensaje como HTML del email: escapado, saltos de línea y enlaces pulsables. */
+function messageToHtml(message: string) {
+  return splitLinks(message)
+    .map((p) => p.url ? `<a href="${escapeHtml(p.url)}">${escapeHtml(p.text)}</a>` : escapeHtml(p.text))
+    .join('')
+    .replace(/\n/g, '<br>');
 }
 
 export function SendTab({
@@ -220,7 +229,7 @@ export function SendTab({
         const res = await fetch(`${process.env.EXPO_PUBLIC_SUPABASE_URL}/functions/v1/send-email`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${session?.access_token}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userIds: targetIds, subject: title, html: `<p>${escapeHtml(message).replace(/\n/g, '<br>')}</p>` }),
+          body: JSON.stringify({ userIds: targetIds, subject: title, html: `<p>${messageToHtml(message)}</p>` }),
         });
         const result = await res.json();
         if (!res.ok) throw new Error(result.error || 'No se pudo enviar el email');
