@@ -1,0 +1,59 @@
+name: iOS · Enviar a revisión
+
+# Tras la publicación (production.yml: EAS compila y sube a App Store Connect),
+# espera a que Apple procese la compilación y la envía a revisión con las
+# novedades de src/content/releaseNotes.ts. Publicación automática al aprobarse.
+#
+# Secretos del repo (clave de la API de App Store Connect, rol "App Manager"):
+#   ASC_KEY_ID, ASC_ISSUER_ID, ASC_PRIVATE_KEY (contenido completo del .p8)
+# A mano: Actions → "iOS · Enviar a revisión" → Run workflow (con "simulación"
+# para comprobar sin cambiar nada).
+
+on:
+  workflow_run:
+    workflows: ["Production Build & Submit"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versión (vacío = la de app.json en main)'
+        required: false
+      dry_run:
+        description: 'Simulación: solo leer, no cambiar nada'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-review
+  cancel-in-progress: false
+
+jobs:
+  review:
+    name: Enviar a revisión de Apple
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Enviar
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          ARGS=""
+          if [ -n "$INPUT_VERSION" ]; then ARGS="$ARGS --version $INPUT_VERSION"; fi
+          if [ "$INPUT_DRY_RUN" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          node scripts/asc-submit-review.mjs $ARGS
