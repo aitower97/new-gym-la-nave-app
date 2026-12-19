@@ -20,6 +20,16 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    id: '2026-12-arranque',
+    date: '2026-12-19',
+    member: [
+      'La app abre aún más rápido',
+    ],
+    admin: [
+      'El panel de inicio carga al momento',
+    ],
+  },
+  {
     id: '2026-12-enlaces',
     date: '2026-11-29',
     member: [

@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { supabase } from '../lib/supabase';
 import { getCurrentUser } from './auth';
@@ -53,9 +54,20 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
   }
 }
 
+// El token casi nunca cambia, pero se guardaba en cada apertura (2,6 s de
+// mediana en el servidor gratuito). Ahora solo si cambia o cada 7 días.
+const PUSH_SAVED_KEY = (userId: string) => `push_token_saved:${userId}`;
+const PUSH_RESAVE_MS = 7 * 24 * 60 * 60 * 1000;
+
 export async function savePushToken(token: string): Promise<void> {
   const user = await getCurrentUser();
   if (!user) return;
+
+  const saved = await AsyncStorage.getItem(PUSH_SAVED_KEY(user.id)).catch(() => null);
+  if (saved) {
+    const [savedToken, savedAt] = saved.split('|');
+    if (savedToken === token && Date.now() - Number(savedAt) < PUSH_RESAVE_MS) return;
+  }
 
   const { error } = await supabase.from('push_tokens').upsert(
     {
@@ -68,7 +80,9 @@ export async function savePushToken(token: string): Promise<void> {
 
   if (error) {
     console.error('Error saving push token:', error);
+    return;
   }
+  AsyncStorage.setItem(PUSH_SAVED_KEY(user.id), `${token}|${Date.now()}`).catch(() => {});
 }
 
 interface ExpoPushMessage {

@@ -21,10 +21,10 @@ import { CalendarCheckIcon } from './Icons';
 let Notifications: any;
 try { Notifications = require('expo-notifications'); } catch {}
 
-const MIN_CHECK_INTERVAL_MS = 15_000;
+const MIN_CHECK_INTERVAL_MS = 60_000;
 // Al arrancar, dejar pasar los pop-ups del menú: en iOS dos Modal
 // presentándose a la vez pueden hacer que uno no salga.
-const FIRST_CHECK_DELAY_MS = 2500;
+const FIRST_CHECK_DELAY_MS = 4000;
 // Un Alert lanzado mientras el Modal se cierra puede no verse en iOS
 const ALERT_AFTER_CLOSE_MS = 350;
 const NAV_CHECK_DELAY_MS = 1000;
@@ -57,13 +57,15 @@ export function WaitlistMoveModal() {
   }, []);
 
   useEffect(() => {
-    const firstCheck = setTimeout(() => check(true), FIRST_CHECK_DELAY_MS);
+    const firstCheck = setTimeout(() => check(false), FIRST_CHECK_DELAY_MS);
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
       if (event === 'SIGNED_OUT') { setMove(null); setVisible(false); }
       else if (event === 'SIGNED_IN') setTimeout(() => check(true), FIRST_CHECK_DELAY_MS);
     });
     const appStateSub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') check(true);
+      // Sin forzar: volver a la app cada poco no repite la consulta (1.270
+      // por semana). Un aviso push sí fuerza (abajo).
+      if (state === 'active') check(false);
     });
     const received = Notifications?.addNotificationReceivedListener?.(() => check(true));
     // Tocar la push abre Notificaciones: el cambio de pantalla dispara la comprobación

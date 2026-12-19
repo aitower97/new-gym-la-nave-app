@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { loadAppStart } from './appStart';
 import { DEFAULT_WAITLIST_CUTOFF_MINUTES, WAITLIST_CUTOFF_KEY, parseWaitlistCutoff } from './waitlistCutoff';
 
 /**
@@ -8,10 +9,17 @@ import { DEFAULT_WAITLIST_CUTOFF_MINUTES, WAITLIST_CUTOFF_KEY, parseWaitlistCuto
  */
 const SETTINGS_TTL_MS = 5 * 60 * 1000;
 let settingsCache: { at: number; values: Promise<Record<string, string>> } | null = null;
+// La primera lectura del arranque viene en app_start (una petición para todo)
+let usedAppStart = false;
 
 function loadSettings(): Promise<Record<string, string>> {
   if (settingsCache && Date.now() - settingsCache.at < SETTINGS_TTL_MS) return settingsCache.values;
   const values = (async () => {
+    if (!usedAppStart) {
+      usedAppStart = true;
+      const start = await loadAppStart();
+      if (start) return start.settings;
+    }
     const { data, error } = await supabase.from('app_settings').select('key, value');
     if (error) throw error;
     return Object.fromEntries((data || []).map((r: { key: string; value: string }) => [r.key, r.value]));

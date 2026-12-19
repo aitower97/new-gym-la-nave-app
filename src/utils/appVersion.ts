@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 import { supabase } from '../lib/supabase';
+import { loadAppStart } from './appStart';
 import { AppVersionConfig } from './appVersionCompare';
 
 export type { AppVersionConfig } from './appVersionCompare';
@@ -22,6 +23,8 @@ export function getAppVersionConfig(): Promise<AppVersionConfig | null> {
 
 async function fetchAppVersionConfig(): Promise<AppVersionConfig | null> {
   try {
+    const start = await loadAppStart();
+    if (start) return start.version;
     const { data, error } = await supabase
       .from('app_versions')
       .select('minimum_version, latest_version, store_url')

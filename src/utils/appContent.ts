@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Image } from 'react-native';
 import { supabase } from '../lib/supabase';
 import { getCurrentUser } from './auth';
+import { loadAppStart } from './appStart';
 import { AppContent, AppContentRow, DEFAULT_APP_CONTENT, mergeAppContent, toAppContentRows } from './appContentModel';
 
 /**
@@ -17,6 +18,11 @@ import { AppContent, AppContentRow, DEFAULT_APP_CONTENT, mergeAppContent, toAppC
 const STORAGE_KEY = 'app_content_v1';
 let memory: AppContent | null = null;
 let inflight: Promise<AppContent> | null = null;
+// Cada pantalla que lo usa pedía el contenido al montarse (900 peticiones por
+// semana): ahora como mucho una vez cada 5 min; la primera, del arranque.
+const REFRESH_EVERY_MS = 5 * 60 * 1000;
+let fetchedAt = 0;
+let usedAppStart = false;
 const listeners = new Set<(c: AppContent) => void>();
 
 function publish(content: AppContent) {
@@ -34,12 +40,22 @@ async function readStored(): Promise<AppContent | null> {
 }
 
 /** Pide el contenido a la base y lo publica. Una sola petición aunque la pidan varias pantallas. */
-export function refreshAppContent(): Promise<AppContent> {
+export function refreshAppContent(force = false): Promise<AppContent> {
   if (inflight) return inflight;
+  if (!force && memory && Date.now() - fetchedAt < REFRESH_EVERY_MS) return Promise.resolve(memory);
   inflight = (async () => {
     try {
-      const { data, error } = await supabase.from('app_content').select('key, value');
-      if (error || !data) return memory ?? DEFAULT_APP_CONTENT;
+      let data: AppContentRow[] | null = null;
+      if (!usedAppStart) {
+        usedAppStart = true;
+        data = (await loadAppStart())?.content ?? null;
+      }
+      if (!data) {
+        const res = await supabase.from('app_content').select('key, value');
+        if (res.error || !res.data) return memory ?? DEFAULT_APP_CONTENT;
+        data = res.data as AppContentRow[];
+      }
+      fetchedAt = Date.now();
       const content = mergeAppContent(data);
       publish(content);
       AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {});
