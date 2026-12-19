@@ -256,7 +256,13 @@ Sistema completo de notificaciones push:
 ## Bugs conocidos / pendientes
 
 1. **SafeAreaView en Android** — los botones de navegación del sistema se superponen con el contenido. Pendiente de resolver.
-2. **Sentry** — SDK instalado y cableado (`initSentry` en `App.tsx`, `ErrorBoundary`, `identifyUser`/`clearUser` en el listener de auth), pero sigue en no-op hasta rellenar `EXPO_PUBLIC_SENTRY_DSN` en `.env` (local) y como secreto de EAS (builds). Falta crear el proyecto en sentry.io y pegar el DSN.
+2. **Optimización R8 en Android (próxima versión)** — Play Console recomienda en la 1.25.0 "Mejora la memoria y el rendimiento de tu aplicación con la optimización de R8":
+   - *La optimización no está habilitada*: Expo usa `proguard-android.txt` (sin optimizar). Pasar a `proguard-android-optimize.txt` con un config plugin.
+   - *La reducción optimizada de recursos no está habilitada*: añadir `android.r8.optimizedResourceShrinking=true` a `gradle.properties` (config plugin o `expo-build-properties`).
+   - *Actualizar AGP a 9.0*: depende de Expo; Expo 54 / RN 0.81 no lo admite todavía.
+   - Riesgo: la optimización de R8 puede romper librerías que usan reflexión y la app fallaría al abrir solo en la build de tienda. Probar con una build de release (el E2E de CI compila una) antes de publicar; si falla, dejar solo la reducción de recursos.
+   - Ya está bien: firma de apps gestionada por Google, App Bundle, APKs por idioma/densidad/ABI y reducción de código (Play → Tamaño de la aplicación: todo "Implementado").
+3. **Sentry** — SDK instalado y cableado (`initSentry` en `App.tsx`, `ErrorBoundary`, `identifyUser`/`clearUser` en el listener de auth), pero sigue en no-op hasta rellenar `EXPO_PUBLIC_SENTRY_DSN` en `.env` (local) y como secreto de EAS (builds). Falta crear el proyecto en sentry.io y pegar el DSN.
 
 ---
 
