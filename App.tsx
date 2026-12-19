@@ -16,6 +16,7 @@ import { TutorialProvider } from './src/tutorial/TutorialContext';
 import { registerForPushNotificationsAsync, savePushToken, setupAndroidNotificationChannel } from './src/utils/pushNotifications';
 import { clearScreenCache, hydrateScreenCache } from './src/utils/screenCache';
 import { clearRoleCache } from './src/utils/auth';
+import { clearAppStart } from './src/utils/appStart';
 
 let Notifications: any;
 try { Notifications = require('expo-notifications'); } catch {}
@@ -51,9 +52,12 @@ export default function App() {
     const registerPush = (userId: string) => {
       if (pushRegisteredFor === userId) return;
       pushRegisteredFor = userId;
-      registerForPushNotificationsAsync().then(token => {
-        if (token) savePushToken(token);
-      });
+      // Unos segundos después: que no compita con las peticiones del arranque
+      setTimeout(() => {
+        registerForPushNotificationsAsync().then(token => {
+          if (token) savePushToken(token);
+        });
+      }, 5000);
     };
 
     // onAuthStateChange cubre login y sesión restaurada al abrir la app.
@@ -66,6 +70,7 @@ export default function App() {
         clearUser();
         clearScreenCache();
         clearRoleCache();
+        clearAppStart();
       }
     });
 

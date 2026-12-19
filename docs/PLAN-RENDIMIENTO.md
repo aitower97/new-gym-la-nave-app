@@ -155,5 +155,10 @@ No se toca hasta tener datos de las fases 1 y 2.
 |---|---|---|---|
 | 1.1 | Tarea mantener caliente + medición | Ya | Hecho 19/12 (job `keep-warm`). Referencia previa: 21,5 % de peticiones >1,5 s, p95 4,75 s |
 | 1.2 | Android sin borradores | Ya | Hecho 19/12 (`releaseStatus: completed`) |
-| 2.1–2.6 | App más ligera | Versión 1.26 | Pendiente |
+| 2.1 | Arranque en una petición (`app_start`) | 1.26 | Hecho 19/12: primera tanda de ~10–12 peticiones a 4 |
+| 2.2 | Token push solo si cambia (o cada 7 días), 5 s después de abrir | 1.26 | Hecho 19/12 |
+| 2.3 | Lista de espera: como mucho una comprobación por minuto al volver a la app | 1.26 | Hecho 19/12 |
+| 2.4 | Panel del admin en una petición (`admin_dashboard`) | 1.26 | Hecho 19/12 (cifras comprobadas contra el cálculo anterior) |
+| 2.5 | Historial y Progreso por páginas | — | Aplazado: el socio con más registros tiene 92 en 3,5 meses (~300/año). Revisar cuando alguien pase de 2.000 |
+| 2.6 | Alerta en Sentry (mediana Welcome+MainMenu > 2 s en 1 h) | Ya | Hecho 19/12 (monitor 2927771, avisa por la alerta de producción) |
 | 3 | Migración | Solo si hace falta | En espera |

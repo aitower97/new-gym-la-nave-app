@@ -22,6 +22,40 @@ export interface DashboardStats {
 }
 
 /**
+ * Panel del admin en una sola petición (admin_dashboard): las cifras y las
+ * próximas 3 clases de hoy. Antes eran 7 descargas a la vez (todos los
+ * perfiles, planes, plantillas y pagos) y en el servidor gratuito cada una
+ * tenía que despertar una conexión. Si la función falla, se usan
+ * getDashboardStats/getTodayUpcomingClasses (las de siempre).
+ */
+export async function getDashboard(): Promise<{ stats: DashboardStats; upcoming: any[] }> {
+  const now = new Date();
+  const hhmm = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:00`;
+  const { data, error } = await supabase.rpc('admin_dashboard', { p_today: toDateStr(now), p_now_time: hhmm });
+  if (error || !data) {
+    const [stats, upcoming] = await Promise.all([getDashboardStats(), getTodayUpcomingClasses()]);
+    return { stats, upcoming };
+  }
+  const d = data as Record<string, any>;
+  return {
+    stats: {
+      classesToday: Number(d.classesToday) || 0,
+      totalBookings: Number(d.totalBookings) || 0,
+      totalUsers: Number(d.totalUsers) || 0,
+      occupancyRate: Number(d.occupancyRate) || 0,
+      membersWithoutPlan: Number(d.membersWithoutPlan) || 0,
+      membersWithoutTemplate: Number(d.membersWithoutTemplate) || 0,
+      membersWithPendingPayment: Number(d.membersWithPendingPayment) || 0,
+    },
+    // Misma forma que getTodayUpcomingClasses (la pantalla cuenta bookings.length)
+    upcoming: ((d.upcoming || []) as any[]).map((c) => ({
+      id: c.id, name: c.name, class_time: c.class_time, max_spots: c.max_spots,
+      bookings: Array.from({ length: Number(c.booked) || 0 }, (_, i) => ({ id: `${c.id}-${i}` })),
+    })),
+  };
+}
+
+/**
  * Obtener estadísticas del dashboard admin
  */
 export async function getDashboardStats(): Promise<DashboardStats> {

@@ -10,7 +10,7 @@ import { Colors, MAX_CONTENT_WIDTH, Radius, moderateScale, scale } from '../them
 import { RootStackParamList } from '../types/navigation';
 import { ADMIN_TUTORIAL_STEPS } from '../tutorial/tutorialSteps';
 import { useTutorial, useTutorialScrollAction, useTutorialTarget } from '../tutorial/TutorialContext';
-import { DashboardStats, getDashboardStats, getTodayUpcomingClasses } from '../utils/adminStats';
+import { DashboardStats, getDashboard } from '../utils/adminStats';
 import { AdminFeaturedCard, AdminMenuCard, Bone, DashboardHeader, OccupancyBar, SkeletonGroup, SkeletonStats, SpringPressable, StatCard, UpcomingClassRow } from '../components/ui';
 import { useRequireAdmin } from '../hooks/useRequireAdmin';
 import { useRefreshOnReturn } from '../hooks/useScreenTransition';
@@ -168,10 +168,8 @@ export default function AdminDashboardScreen({ navigation, route }: Props) {
     try {
       if (!silent) setLoading(true);
 
-      const [statsData, classesData] = await Promise.all([
-        getDashboardStats(),
-        getTodayUpcomingClasses(),
-      ]);
+      // Una sola petición para cifras y próximas clases (admin_dashboard)
+      const { stats: statsData, upcoming: classesData } = await getDashboard();
 
       setStats(statsData);
       setUpcomingClasses(classesData);

@@ -1,6 +1,7 @@
 import type { User } from '@supabase/supabase-js';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
+import { loadAppStart } from './appStart';
 import { toDateStr } from './planPayments';
 
 /**
@@ -27,6 +28,9 @@ function fetchRole(userId: string): Promise<'user' | 'admin' | null> {
   const cached = roleCache.get(userId);
   if (cached) return cached;
   const pending = (async () => {
+    // Primero del arranque (una petición para todo); si falla, la consulta de siempre
+    const start = await loadAppStart();
+    if (start) return start.role;
     const { data, error } = await supabase
       .from('user_roles')
       .select('role')
