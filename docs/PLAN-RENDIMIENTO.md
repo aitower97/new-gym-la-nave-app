@@ -72,7 +72,19 @@ Cuantas más peticiones simultáneas, más conexiones hay que despertar:
 
 ### Fase 1 — Servidor despierto (hoy, sin versión nueva, 0 €)
 
-**1.1 Tarea "mantener caliente".**
+**1.1 Tarea "mantener caliente". RETIRADA el 20/12 — no volver a ponerla.**
+
+> **Qué pasó:** activada el 19/12 a las 19:32. Cada ejecución (cada 2 min)
+> obligaba al servidor a cerrar y copiar un tramo de su registro interno, aunque
+> no hubiera cambios: pasó de escribir 50–100 MB/hora a ~490 MB/hora. Tras 12 h
+> se agotó el saldo de uso de disco del plan gratuito, Supabase frenó el disco
+> y el 20/12 de 9:08 a ~10:20 (hora de España) la app no cargaba (peticiones de
+> más de un minuto o error). Se reinició el proyecto y se quitó el job
+> (`20261220100000_remove_keep_warm.sql`). Ningún dato se perdió.
+> **Lección:** en el plan gratuito nada debe tocar la base de datos de forma
+> periódica y frecuente; cada ejecución de `pg_cron` escribe aunque no haga nada.
+
+Diseño original, como referencia:
 - `pg_cron` cada 2 min → `pg_net` lanza 4 peticiones ligeras y simultáneas a la
   API (`/rest/v1/app_settings?select=key&limit=1`, la clave pública ya está en
   los crons) y 1 a Auth (`/auth/v1/health`).
@@ -153,7 +165,7 @@ No se toca hasta tener datos de las fases 1 y 2.
 
 | # | Qué | Cuándo | Estado |
 |---|---|---|---|
-| 1.1 | Tarea mantener caliente + medición | Ya | Hecho 19/12 (job `keep-warm`). Referencia previa: 21,5 % de peticiones >1,5 s, p95 4,75 s |
+| 1.1 | Tarea mantener caliente + medición | — | Retirada 20/12: agotó el saldo de disco y dejó la app caída ~1 h (ver 1.1). Referencia previa: 21,5 % de peticiones >1,5 s, p95 4,75 s |
 | 1.2 | Android sin borradores | Ya | Hecho 19/12 (`releaseStatus: completed`) |
 | 2.1 | Arranque en una petición (`app_start`) | 1.26 | Hecho 19/12: primera tanda de ~10–12 peticiones a 4 |
 | 2.2 | Token push solo si cambia (o cada 7 días), 5 s después de abrir | 1.26 | Hecho 19/12 |
